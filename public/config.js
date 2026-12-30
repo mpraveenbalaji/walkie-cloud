@@ -2,5 +2,5 @@
 // Leave empty ('') when running locally or on a single server (defaults to the current origin).
 // Example: signalingUrl: 'https://walkie-cloud-signaling.onrender.com'
 window.WALKIE_CONFIG = {
-  signalingUrl: '',
+  signalingUrl: 'https://walkie-cloud-signaling.onrender.com',
 };
