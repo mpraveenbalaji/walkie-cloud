@@ -1,0 +1,18 @@
+{
+  "name": "walkie-cloud-clone",
+  "version": "1.0.0",
+  "description": "Cloud-based peer-to-peer walkie-talkie web app inspired by walkie.cloud with WebRTC voice, push-to-talk, talk lock, live chat, soundboard, and dark mode.",
+  "type": "module",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "dev": "node --watch server/index.js"
+  },
+  "dependencies": {
+    "express": "^5.1.0",
+    "ws": "^8.18.0"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}
