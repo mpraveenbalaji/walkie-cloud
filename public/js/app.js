@@ -1,4 +1,4 @@
-import { SOUNDBOARD_ITEMS, playPttStart, playRogerBeep, playSoundById } from './sounds.js';
+import { SOUNDBOARD_ITEMS, playPttStart, playRogerBeep, playSoundById, unlockAudioContext } from './sounds.js';
 
 const STORAGE_KEYS = {
   darkMode: 'wc_dark_mode',
@@ -330,22 +330,46 @@ async function enumerateMicrophones() {
   }
 }
 
+function resumeAllRemoteAudio() {
+  for (const audio of state.remoteAudios.values()) {
+    audio.volume = volumeScale();
+    if (audio.paused && audio.srcObject) {
+      audio.play().catch(() => {});
+    }
+  }
+}
+
+function unlockAudioForIOS() {
+  unlockAudioContext();
+  resumeAllRemoteAudio();
+}
+
 async function ensureLocalStream() {
   if (state.localStream) return state.localStream;
   if (!navigator.mediaDevices?.getUserMedia) {
     appendLog({ text: 'Microphone API unavailable in this browser/context.', system: true });
     return null;
   }
+  const preferredConstraints = {
+    audio: {
+      echoCancellation: true,
+      noiseSuppression: true,
+      autoGainControl: true,
+      ...(state.micId ? { deviceId: { ideal: state.micId } } : {}),
+    },
+  };
   try {
-    const constraints = {
-      audio: {
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true,
-        ...(state.micId ? { deviceId: { exact: state.micId } } : {}),
-      },
-    };
-    const stream = await navigator.mediaDevices.getUserMedia(constraints);
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia(preferredConstraints);
+    } catch (firstErr) {
+      // iOS Safari may throw OverconstrainedError if stored deviceId rotated
+      if (firstErr?.name === 'OverconstrainedError' || firstErr?.name === 'NotFoundError') {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      } else {
+        throw firstErr;
+      }
+    }
     // Start muted until PTT is pressed
     for (const track of stream.getAudioTracks()) {
       track.enabled = state.isTalking;
@@ -355,7 +379,7 @@ async function ensureLocalStream() {
     return stream;
   } catch (err) {
     appendLog({
-      text: `Microphone access denied (${err?.name || 'error'}). You can still listen and chat.`,
+      text: `Microphone access denied (${err?.name || 'error'}). On iPhone: Settings → Safari → Microphone → Allow. You can still listen and chat.`,
       system: true,
     });
     return null;
@@ -401,6 +425,13 @@ function getOrCreatePeerConnection(peerId) {
     for (const track of state.localStream.getAudioTracks()) {
       pc.addTrack(track, state.localStream);
     }
+  } else {
+    // Ensure receive-only audio transceiver exists on iOS Safari when mic wasn't granted
+    try {
+      pc.addTransceiver('audio', { direction: 'recvonly' });
+    } catch {
+      // Fallback for older engines
+    }
   }
 
   pc.onicecandidate = (event) => {
@@ -419,6 +450,9 @@ function getOrCreatePeerConnection(peerId) {
       audio = document.createElement('audio');
       audio.autoplay = true;
       audio.playsInline = true;
+      audio.setAttribute('playsinline', '');
+      audio.setAttribute('webkit-playsinline', '');
+      audio.muted = false;
       audio.volume = volumeScale();
       el.remoteAudioContainer.appendChild(audio);
       state.remoteAudios.set(peerId, audio);
@@ -429,7 +463,22 @@ function getOrCreatePeerConnection(peerId) {
       const ms = new MediaStream([event.track]);
       audio.srcObject = ms;
     }
-    audio.play().catch(() => {});
+    const playPromise = audio.play();
+    if (playPromise && typeof playPromise.catch === 'function') {
+      playPromise.catch(() => {
+        showToast('Tap anywhere on screen to enable audio');
+      });
+    }
+  };
+
+  pc.oniceconnectionstatechange = () => {
+    if (pc.iceConnectionState === 'failed') {
+      const peer = state.peers.get(peerId);
+      appendLog({
+        text: `Voice connection to ${peer?.name || 'peer'} failed (network/NAT restriction).`,
+        system: true,
+      });
+    }
   };
 
   pc.onconnectionstatechange = () => {
@@ -671,6 +720,9 @@ async function joinChannel(rawName) {
     el.iptChannelInput.focus();
     return;
   }
+  // Unlock iOS Safari audio synchronously during the Join tap gesture
+  unlockAudioForIOS();
+
   el.iptChannelInput.value = name;
   el.readoutConsole.innerHTML = '';
 
@@ -849,9 +901,40 @@ el.chLinkArea.addEventListener('click', async () => {
   }
 });
 
-// PTT pointer events (works seamlessly on touch & desktop)
-el.pTT.addEventListener('pointerdown', (e) => {
+// Unlock audio on any user tap so iOS Safari resumes suspended AudioContext / <audio>
+document.addEventListener('pointerdown', unlockAudioForIOS, { passive: true });
+document.addEventListener('touchend', unlockAudioForIOS, { passive: true });
+
+// PTT pointer & touch events (works seamlessly on iOS Safari, Android Chrome & desktop)
+el.pTT.addEventListener('contextmenu', (e) => e.preventDefault());
+el.pTT.addEventListener('touchstart', (e) => {
   e.preventDefault();
+  unlockAudioForIOS();
+  if (state.talkLocked) {
+    state.talkLocked = false;
+    el.talkLock.classList.remove('down');
+    el.talkLock.setAttribute('aria-pressed', 'false');
+    stopTalking(true);
+    return;
+  }
+  startTalking();
+}, { passive: false });
+el.pTT.addEventListener('touchend', (e) => {
+  e.preventDefault();
+  if (!state.talkLocked && state.isTalking) {
+    stopTalking(true);
+  }
+}, { passive: false });
+el.pTT.addEventListener('touchcancel', () => {
+  if (!state.talkLocked && state.isTalking) {
+    stopTalking(true);
+  }
+});
+
+el.pTT.addEventListener('pointerdown', (e) => {
+  if (e.pointerType === 'touch') return; // Handled by touchstart above on iOS/mobile
+  e.preventDefault();
+  unlockAudioForIOS();
   if (state.talkLocked) {
     state.talkLocked = false;
     el.talkLock.classList.remove('down');
@@ -861,12 +944,14 @@ el.pTT.addEventListener('pointerdown', (e) => {
   }
   startTalking();
 });
-window.addEventListener('pointerup', () => {
+window.addEventListener('pointerup', (e) => {
+  if (e.pointerType === 'touch') return;
   if (!state.talkLocked && state.isTalking) {
     stopTalking(true);
   }
 });
-window.addEventListener('pointercancel', () => {
+window.addEventListener('pointercancel', (e) => {
+  if (e.pointerType === 'touch') return;
   if (!state.talkLocked && state.isTalking) {
     stopTalking(true);
   }

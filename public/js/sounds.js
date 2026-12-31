@@ -14,6 +14,25 @@ function getCtx() {
   return audioCtx;
 }
 
+// Call synchronously inside a user gesture (click/tap) so iOS Safari unlocks Web Audio.
+export function unlockAudioContext() {
+  const ctx = getCtx();
+  if (!ctx) return;
+  try {
+    if (ctx.state === 'suspended') {
+      ctx.resume().catch(() => {});
+    }
+    // Play a tiny silent buffer to force iOS Safari to unlock audio playback
+    const buffer = ctx.createBuffer(1, 1, ctx.sampleRate || 22050);
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.connect(ctx.destination);
+    source.start(0);
+  } catch {
+    // Ignore errors on restricted browsers
+  }
+}
+
 function playTone(ctx, freq, startOffset, duration, volume = 0.15, type = 'sine', slideTo = null) {
   const now = ctx.currentTime + startOffset;
   const osc = ctx.createOscillator();

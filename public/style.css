@@ -378,6 +378,9 @@ button.adl:active {
   box-shadow: 0px 6px 20px rgba(0, 0, 0, 0.38);
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
   outline: none;
   touch-action: none;
 }
@@ -872,6 +875,17 @@ button.adl:active {
 }
 
 /* Toast */
+.srAudioContainer {
+  position: fixed;
+  width: 1px;
+  height: 1px;
+  left: -9999px;
+  top: 0;
+  opacity: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
 #toast {
   position: fixed;
   bottom: 22px;

@@ -224,8 +224,8 @@
     </div>
   </div>
 
-  <!-- Hidden container for remote peer audio elements -->
-  <div id="remoteAudioContainer" hidden></div>
+  <!-- Offscreen container for remote peer audio elements (not display:none so iOS Safari plays audio) -->
+  <div id="remoteAudioContainer" class="srAudioContainer" aria-hidden="true"></div>
 
   <!-- Toast notifications -->
   <div id="toast" role="status" aria-live="polite" hidden></div>
